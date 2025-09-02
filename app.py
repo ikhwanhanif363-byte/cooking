@@ -2,103 +2,112 @@ import streamlit as st
 import google.generativeai as genai
 import os
 
-# --- KONFIGURASI APLIKASI STREAMLIT ---
-st.set_page_config(page_title="Chatbot Ahli Obat", page_icon="💊")
+# ==============================================================================
+# KONFIGURASI APLIKASI STREAMLIT
+# ==============================================================================
 
-st.title("💊 Chatbot Ahli Obat")
-st.write("Tanyakan tentang cara minum obat. Saya akan memberikan jawaban singkat dan faktual, serta menolak pertanyaan non-obat.")
+# Atur judul halaman web
+st.set_page_config(
+    page_title="Resep AI",
+    page_icon="🍲",
+    layout="centered"
+)
 
-# --- PENGATURAN API KEY DAN MODEL ---
+# Atur judul utama dan deskripsi
+st.title("👨‍🍳 Resep AI")
+st.markdown("Halo! Saya adalah ahli masak yang siap membantu Anda menemukan berbagai resep masakan. Cukup berikan nama masakan yang Anda inginkan, saya akan berikan resepnya!")
 
-# Ambil API Key dari Streamlit Secrets atau environment variable
-# Penting: Jangan letakkan API Key langsung di kode Anda!
-# Untuk Streamlit Cloud, Anda akan menyimpan ini di file .streamlit/secrets.toml
-# Contoh isi secrets.toml:
-# GEMINI_API_KEY = "AIzaSy..."
-try:
-    API_KEY = os.environ.get("GEMINI_API_KEY") or st.secrets["GEMINI_API_KEY"]
-except KeyError:
-    st.error("API Key Gemini tidak ditemukan. Harap tambahkan `GEMINI_API_KEY` ke Streamlit Secrets atau environment variables Anda.")
-    st.stop() # Hentikan eksekusi aplikasi jika API Key tidak ada
+# ==============================================================================
+# PENGATURAN API KEY DAN MODEL
+# ==============================================================================
 
+# Mengambil API key dari Streamlit Secrets.
+# Ini adalah cara paling aman untuk menyimpan API key di Streamlit Cloud.
+# API_KEY = st.secrets["gemini_api_key"]
+# Jika Anda menjalankan secara lokal, Anda bisa menggunakan variabel lingkungan (environment variable)
+API_KEY = os.environ.get("GEMINI_API_KEY")
+
+if not API_KEY:
+    st.error("API Key Gemini tidak ditemukan. Harap atur API Key di Streamlit Secrets atau sebagai environment variable.")
+    st.stop() # Hentikan eksekusi jika API Key tidak ada
+
+# Nama model Gemini
 MODEL_NAME = 'gemini-1.5-flash'
 
-# --- KONTEKS AWAL CHATBOT ---
-INITIAL_CHATBOT_CONTEXT = [
-    {
-        "role": "user",
-        "parts": ["Kamu adalah ahli OBAT. Masukkan cara minum obat.Jawaban singkat dan faktual. Tolak pertanyaan non-obat."]
-    },
-    {
-        "role": "model",
-        "parts": ["Baik! saya jelaskan cara minumnya!."]
-    }
-]
-
-# --- FUNGSI UTAMA CHATBOT ---
-
-@st.cache_resource
-def configure_gemini(api_key):
-    """Mengkonfigurasi Gemini API dan menginisialisasi model."""
-    try:
-        genai.configure(api_key=api_key)
-        model = genai.GenerativeModel(
-            MODEL_NAME,
-            generation_config=genai.types.GenerationConfig(
-                temperature=0.4,
-                max_output_tokens=500
-            )
+# Inisialisasi model
+try:
+    genai.configure(api_key=API_KEY)
+    model = genai.GenerativeModel(
+        MODEL_NAME,
+        generation_config=genai.types.GenerationConfig(
+            temperature=0.4,
+            max_output_tokens=1024 # Tingkatkan batas token untuk resep yang lebih panjang
         )
-        return model
-    except Exception as e:
-        st.error(f"Kesalahan saat mengkonfigurasi Gemini API atau menginisialisasi model: {e}")
-        st.stop()
+    )
+except Exception as e:
+    st.error(f"Terjadi kesalahan saat menginisialisasi model Gemini: {e}")
+    st.stop()
 
-model = configure_gemini(API_KEY)
+# ==============================================================================
+# KONTEKS CHATBOT
+# ==============================================================================
 
-# Inisialisasi riwayat chat di Streamlit's session state
-if "chat_history" not in st.session_state:
-    st.session_state.chat_history = []
-    # Tambahkan konteks awal ke riwayat chat hanya sekali
-    for message in INITIAL_CHATBOT_CONTEXT:
-        st.session_state.chat_history.append(message)
-    # Start the chat session with the initial context
-    st.session_state.gemini_chat = model.start_chat(history=INITIAL_CHATBOT_CONTEXT)
-else:
-    # Re-initialize the chat session with the current history
-    st.session_state.gemini_chat = model.start_chat(history=st.session_state.chat_history)
+# Konteks awal untuk chatbot Anda.
+# Saya mengubahnya menjadi instruksi yang lebih jelas dan ringkas.
+# Instruksi ini akan selalu ada di awal setiap sesi chat.
+SYSTEM_PROMPT = """
+Kamu adalah ahli masak yang berpengetahuan luas. Tugasmu adalah menyediakan resep masakan yang lengkap dan terstruktur.
+Setiap resep harus mencakup bagian-bagian berikut:
+1.  **Judul Resep**: Nama masakan yang jelas.
+2.  **Bahan-bahan**: Daftar bahan-bahan yang dibutuhkan, termasuk takaran. Gunakan format daftar (bullet points).
+3.  **Langkah-langkah Memasak**: Panduan langkah demi langkah yang mudah diikuti. Gunakan format daftar (numbered list).
 
+Pastikan resep yang diberikan akurat, mudah dipahami, dan langsung pada intinya.
+"""
 
-# Tampilkan riwayat chat sebelumnya
-for message in st.session_state.chat_history:
-    if message["role"] == "user":
-        st.chat_message("user").write(message["parts"][0])
-    elif message["role"] == "model" and message["parts"][0] != "Baik! saya jelaskan cara minumnya!.": # Jangan tampilkan balasan pembuka sebagai pesan model
-        st.chat_message("assistant").write(message["parts"][0])
+# ==============================================================================
+# LOGIKA APLIKASI STREAMLIT
+# ==============================================================================
 
+# Inisialisasi riwayat chat di session state
+if "messages" not in st.session_state:
+    st.session_state.messages = []
+    # Tambahkan prompt sistem ke riwayat
+    st.session_state.messages.append({"role": "user", "parts": [SYSTEM_PROMPT]})
+    st.session_state.messages.append({"role": "model", "parts": ["Baik! Saya siap membantu Anda menemukan resep masakan."] })
 
-# Input pengguna
-user_input = st.chat_input("Tulis pertanyaan Anda di sini...")
+# Tampilkan pesan riwayat chat
+for message in st.session_state.messages:
+    if message["role"] != "system": # Jangan tampilkan prompt sistem
+        with st.chat_message(message["role"]):
+            st.markdown(message["parts"][0])
 
-if user_input:
-    st.chat_message("user").write(user_input)
-    st.session_state.chat_history.append({"role": "user", "parts": [user_input]})
+# Tangani input dari pengguna
+if prompt := st.chat_input("Tulis nama masakan yang Anda cari..."):
+    # Tampilkan pesan pengguna di antarmuka
+    with st.chat_message("user"):
+        st.markdown(prompt)
+    
+    # Tambahkan pesan pengguna ke riwayat
+    st.session_state.messages.append({"role": "user", "parts": [prompt]})
 
-    with st.spinner("Chatbot sedang berpikir..."):
+    with st.spinner("Mencari resep..."):
         try:
-            response = st.session_state.gemini_chat.send_message(user_input, request_options={"timeout": 60})
+            # Kirim pesan ke Gemini API
+            # Riwayat chat sebelumnya sudah otomatis dikelola oleh model.start_chat()
+            chat = model.start_chat(history=st.session_state.messages)
+            response = chat.send_message(prompt)
 
+            # Tampilkan respons dari Gemini
             if response and response.text:
-                st.chat_message("assistant").write(response.text)
-                st.session_state.chat_history.append({"role": "model", "parts": [response.text]})
+                with st.chat_message("assistant"):
+                    st.markdown(response.text)
+                
+                # Tambahkan respons Gemini ke riwayat
+                st.session_state.messages.append({"role": "assistant", "parts": [response.text]})
             else:
-                st.chat_message("assistant").write("Maaf, saya tidak bisa memberikan balasan. Respons API kosong atau tidak valid.")
-        except Exception as e:
-            st.chat_message("assistant").write(f"Maaf, terjadi kesalahan saat berkomunikasi dengan Gemini: {e}")
-            st.chat_message("assistant").write("Kemungkinan penyebab: masalah koneksi internet, API Key tidak valid/melebihi kuota, atau masalah internal server Gemini.")
+                st.error("Maaf, saya tidak dapat menemukan resep untuk saat ini. Silakan coba lagi.")
 
-# Opsional: Tombol untuk menghapus riwayat chat
-if st.button("Hapus Riwayat Chat"):
-    st.session_state.chat_history = []
-    st.session_state.gemini_chat = model.start_chat(history=INITIAL_CHATBOT_CONTEXT)
-    st.experimental_rerun()
+        except Exception as e:
+            st.error(f"Terjadi kesalahan: {e}")
+            st.error("Kemungkinan penyebab: koneksi terputus, API key tidak valid, atau kuota habis.")
